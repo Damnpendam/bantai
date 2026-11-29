@@ -50,7 +50,9 @@ function describe(step: TraceStep): string {
         ? "Checked the results: enough to answer"
         : `Checked the results: ${step.missing || "something was missing"} — searched again`;
     case "extract":
-      return `Pulled ${step.facts} fact${step.facts === 1 ? "" : "s"} from ${step.passages} section${step.passages === 1 ? "" : "s"}`;
+      return `Pulled ${step.facts} fact${step.facts === 1 ? "" : "s"} from ${step.passages} section${step.passages === 1 ? "" : "s"}${
+        step.retried ? " (the first pass ran long, so it was repeated more briefly)" : ""
+      }`;
     case "format":
       return step.ok ? "Put it into words" : "Could not reword it, so the facts are listed as found";
   }
