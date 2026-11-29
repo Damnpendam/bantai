@@ -321,6 +321,18 @@ export default function Home() {
     if (body?.run) setRun(body.run);
   }
 
+  function applyApproved(ids: string[]) {
+    const approved = new Set(ids);
+    setRun((current) =>
+      current
+        ? {
+            ...current,
+            cases: current.cases.map((c) => (approved.has(c.id) ? { ...c, verdict: "approved" as const } : c)),
+          }
+        : current,
+    );
+  }
+
   function applyVerdict(id: string, verdict: "approved" | "rejected" | null) {
     setRun((current) =>
       current
@@ -556,6 +568,7 @@ export default function Home() {
                   projectId={active.id}
                   docCount={docCount}
                   canAsk={canRun}
+                  suiteKey={`${run?.id ?? ""}:${kept.length}:${run?.cases.filter((c) => c.verdict === "approved").length ?? 0}`}
                   onSuiteChange={() => void refreshRun()}
                 />
               </div>
@@ -570,7 +583,13 @@ export default function Home() {
             ) : null}
 
             {tab === "cases" ? (
-              <Cases cases={run?.cases ?? []} runId={run?.id ?? null} onVerdict={applyVerdict} />
+              <Cases
+                cases={run?.cases ?? []}
+                runId={run?.id ?? null}
+                onVerdict={applyVerdict}
+                onApproveMany={applyApproved}
+                locked={running}
+              />
             ) : null}
 
             {tab === "review" ? (

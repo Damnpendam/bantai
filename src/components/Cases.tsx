@@ -90,14 +90,21 @@ export function Cases({
   cases,
   runId,
   onVerdict,
+  onApproveMany,
+  locked,
 }: {
   cases: TestCase[];
   runId: string | null;
   onVerdict: (id: string, verdict: "approved" | "rejected" | null) => void;
+  onApproveMany: (ids: string[]) => void;
+  /** True while a run is executing a stage; cases are still being written then. */
+  locked?: boolean;
 }) {
   const [discipline, setDiscipline] = useState<Discipline | "all">("all");
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [approving, setApproving] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
 
   const counts = useMemo(() => {
     const map = new Map<string, number>();
@@ -119,6 +126,34 @@ export function Cases({
       );
     });
   }, [cases, discipline, query]);
+
+  // "Approve all" means what is on screen: this type (and search, if any), minus
+  // anything already decided. A rejection is never reversed by it.
+  const pending = visible.filter((c) => c.verdict === undefined);
+  const scope = query.trim()
+    ? " shown"
+    : discipline === "all"
+      ? ""
+      : ` ${AGENTS.find((a) => a.id === discipline)?.label ?? discipline}`;
+
+  async function approveShown() {
+    if (!runId || pending.length === 0 || approving) return;
+    setApproving(true);
+    setNote(null);
+    const response = await fetch(`/api/runs/${runId}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ caseIds: pending.map((c) => c.id) }),
+    }).catch(() => null);
+    const data = await response?.json().catch(() => null);
+    setApproving(false);
+    if (!response?.ok || !data) {
+      setNote(data?.error ?? "Could not approve those cases.");
+      return;
+    }
+    onApproveMany(data.approved);
+    setNote(`Approved ${data.approved.length} case${data.approved.length === 1 ? "" : "s"}.`);
+  }
 
   return (
     <Card>
@@ -161,6 +196,21 @@ export function Cases({
             </button>
           );
         })}
+        {cases.length > 0 ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void approveShown()}
+            disabled={!runId || locked || approving || pending.length === 0}
+            title={locked ? "A run is in progress" : undefined}
+          >
+            {approving
+              ? "Approving…"
+              : pending.length === 0
+                ? "Nothing to approve"
+                : `Approve all ${pending.length}${scope}`}
+          </Button>
+        ) : null}
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -168,6 +218,12 @@ export function Cases({
           className="ml-auto w-56 rounded-lg border border-line bg-canvas px-2.5 py-1 text-xs outline-none focus:ring-2 focus:ring-accent/40"
         />
       </div>
+
+      {note ? (
+        <p className="border-b border-line px-4 py-2 text-xs text-ink-soft" role="status">
+          {note}
+        </p>
+      ) : null}
 
       {visible.length === 0 ? (
         <p className="px-4 py-10 text-center text-sm text-ink-faint">

@@ -241,6 +241,9 @@ src/lib/store.ts             node:sqlite persistence — no native build step
 
 ## Notes
 
+- **Approve all.** Each type tab in Test cases has an *Approve all* button beside the chips.
+  It approves the undecided cases that tab is showing (the type, narrowed by any search) in
+  one request, and never reverses a rejection. It is unavailable while a run is writing cases.
 - Runs report over SSE. Reloading the page reattaches to a run in flight; the event
   backlog is replayed so nothing is missed. Because each stage persists before it
   returns, a paused run is held in the database rather than in memory and survives the

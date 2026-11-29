@@ -274,11 +274,14 @@ export function Ask({
   projectId,
   docCount,
   canAsk,
+  suiteKey,
   onSuiteChange,
 }: {
   projectId: string;
   docCount: number;
   canAsk: boolean;
+  /** Changes whenever the suite's cases or approvals do elsewhere on the page. */
+  suiteKey?: string;
   /** Called after a case is added or removed, so the rest of the page can refresh. */
   onSuiteChange: () => void;
 }) {
@@ -306,6 +309,11 @@ export function Ask({
     autoStarted.current = false;
     void load();
   }, [load, docCount]);
+
+  // Approvals made on the Test cases tab change the counts shown here.
+  useEffect(() => {
+    void load();
+  }, [load, suiteKey]);
 
   const buildIndex = useCallback(async () => {
     if (buildingRef.current) return;
