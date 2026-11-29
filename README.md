@@ -77,6 +77,23 @@ index lives in the same SQLite database, and it uses the workspace's existing mo
 - **Conversation memory.** The last few turns are sent along, so a follow-up like "and when
   does it expire?" resolves against what was just discussed.
 
+### Asking about the test cases
+
+The project's test suite is searchable too, so you can ask "what is covered for the promo
+code workflow?" or "which requirements have no test cases yet?". The suite is the latest
+run's cases that are not rejected — the same set the exports use — each labelled approved or
+pending review. It is written out one section per feature area, with every requirement
+listed beside the cases that cover it (or marked "no test cases"), so gaps are answerable
+as well as coverage. Nothing needs to be ingested by hand: the index follows the suite, and
+an approval, a removal or a new case shows up on the next question. Only the changed case
+is re-embedded.
+
+From an answer you can act on what it names. **Cases mentioned** lists each case the answer
+refers to, with **Remove** (a rejection, so **Undo** puts back whatever it was and the Cases
+tab shows it struck through), and **Add a case** writes a new one into the suite (id
+`TC-MAN-0001` and up, approved, searchable straight away). Neither is available while a run
+is executing a stage.
+
 Embeddings come from OpenRouter (`openai/text-embedding-3-small`) or Gemini
 (`gemini-embedding-001`). Anthropic has no embeddings API, so a workspace on Anthropic gets
 semantic search from any other saved key, and otherwise falls back to keyword search. The
@@ -205,6 +222,7 @@ src/lib/providers/           one file per provider, behind a single interface
 src/lib/settings.ts          per-provider keys and models, with legacy migration
 src/lib/json-salvage.ts      recovery of truncated or wrapped model output
 src/lib/rag/chunker.ts       parent/child chunking along document headings
+src/lib/rag/cases.ts         the test suite as a searchable source, with requirement coverage
 src/lib/rag/bm25.ts          keyword search and rank fusion
 src/lib/rag/indexer.ts       chunk sync (free) and resumable embedding
 src/lib/rag/retrieve.ts      hybrid search over a project's passages

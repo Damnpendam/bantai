@@ -312,6 +312,15 @@ export default function Home() {
     if (body?.run) setRun(body.run);
   }
 
+  // Ask can add and remove cases, so the Cases tab has to be told.
+  async function refreshRun() {
+    if (!run) return;
+    const body = await fetch(`/api/runs/${run.id}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    if (body?.run) setRun(body.run);
+  }
+
   function applyVerdict(id: string, verdict: "approved" | "rejected" | null) {
     setRun((current) =>
       current
@@ -509,7 +518,7 @@ export default function Home() {
             ) : null}
           </div>
 
-          <div className="space-y-5">
+          <div className="min-w-0 space-y-5">
             {resumable && run?.nextStage ? (
               <Gate
                 nextStage={run.nextStage}
@@ -542,7 +551,13 @@ export default function Home() {
 
             {askOpened[active.id] ? (
               <div hidden={tab !== "ask"}>
-                <Ask key={active.id} projectId={active.id} docCount={docCount} canAsk={canRun} />
+                <Ask
+                  key={active.id}
+                  projectId={active.id}
+                  docCount={docCount}
+                  canAsk={canRun}
+                  onSuiteChange={() => void refreshRun()}
+                />
               </div>
             ) : null}
 

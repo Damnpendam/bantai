@@ -1,6 +1,7 @@
 import { getRagParents, listDocumentNames, loadRagChildren, ragVersion } from "../store.ts";
 import { Bm25Index, fuse, type Scored } from "./bm25.ts";
 import { searchText } from "./chunker.ts";
+import { SUITE_SOURCE_NAME, suiteSourceId } from "./cases.ts";
 import { dot, fromBlob, normalize } from "./vectors.ts";
 
 export interface Passage {
@@ -127,6 +128,7 @@ export async function search(
     ).map((p) => [p.id, p]),
   );
   const names = new Map(listDocumentNames(projectId).map((d) => [d.id, d.name]));
+  names.set(suiteSourceId(projectId), SUITE_SOURCE_NAME);
 
   const passages: Passage[] = [];
   for (const [id, entry] of ranked) {

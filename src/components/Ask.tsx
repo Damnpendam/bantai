@@ -2,10 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge, Button, Card, CardHead, Spinner } from "@/components/ui";
+import { clsx } from "@/lib/clsx";
 import type { AskResult, Source, TraceStep } from "@/lib/rag/agent";
+import type { CaseRef } from "@/lib/rag/cases";
 
 interface Status {
   stats: { documents: number; indexedDocuments: number; passages: number; embedded: number };
+  suite: { runId: string; total: number; approved: number; editable: boolean } | null;
   skipped: { name: string; reason: string }[];
   cap: number;
   semantic: { available: boolean; provider?: string; source?: "workspace" | "platform" };
@@ -22,6 +25,15 @@ const EXAMPLES = [
   "Which rules have limits, thresholds or deadlines?",
   "Where do the documents contradict each other?",
 ];
+
+const SUITE_EXAMPLES = [
+  "What test cases cover each feature area?",
+  "Which requirements have no test cases yet?",
+  "Which cases are still pending review?",
+];
+
+const FIELD =
+  "w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm text-ink outline-none placeholder:text-ink-faint focus:border-accent";
 
 function describe(step: TraceStep): string {
   switch (step.kind) {
@@ -77,10 +89,32 @@ function SourceChip({ source }: { source: Source }) {
   );
 }
 
-function Reply({ message }: { message: Message }) {
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function Reply({
+  message,
+  editable,
+  removed,
+  onToggle,
+}: {
+  message: Message;
+  editable: boolean;
+  removed: Record<string, boolean>;
+  onToggle: (testCase: CaseRef, remove: boolean) => void;
+}) {
   const result = message.result;
   const cited = result?.sources.filter((s) => s.cited) ?? [];
   const other = result?.sources.filter((s) => !s.cited) ?? [];
+  // Cases the answer actually names, out of everything it was shown.
+  const known = new Map<string, CaseRef>();
+  for (const source of result?.sources ?? []) {
+    for (const c of source.cases) if (!known.has(c.id)) known.set(c.id, c);
+  }
+  const mentioned = [...known.values()].filter((c) =>
+    new RegExp(`(^|[^\\w-])${escapeRegExp(c.id)}($|[^\\w-])`).test(message.content),
+  );
   return (
     <div className="max-w-[92%] space-y-2 rounded-xl bg-canvas px-3.5 py-2.5 text-sm text-ink">
       {result?.outcome === "clarify" ? (
@@ -94,6 +128,40 @@ function Reply({ message }: { message: Message }) {
           {cited.map((s) => (
             <SourceChip key={s.n} source={s} />
           ))}
+        </div>
+      ) : null}
+      {mentioned.length > 0 ? (
+        <div className="space-y-1">
+          <p className="text-[11px] font-medium text-ink-faint">Cases mentioned</p>
+          <ul className="space-y-1">
+            {mentioned.map((c) => {
+              const gone = Boolean(removed[c.id]);
+              return (
+                <li
+                  key={c.id}
+                  className="flex items-center gap-2 rounded-md bg-surface px-2 py-1 text-xs ring-1 ring-line"
+                >
+                  <span className="shrink-0 font-mono text-[11px] text-ink-faint">{c.id}</span>
+                  <span
+                    className={clsx(
+                      "min-w-0 flex-1 truncate",
+                      gone ? "text-ink-faint line-through" : "text-ink-soft",
+                    )}
+                  >
+                    {c.title}
+                  </span>
+                  {editable ? (
+                    <button
+                      onClick={() => onToggle(c, !gone)}
+                      className="shrink-0 text-[11px] text-accent hover:underline"
+                    >
+                      {gone ? "Undo" : "Remove"}
+                    </button>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
         </div>
       ) : null}
       {result && result.trace.length > 0 ? (
@@ -117,14 +185,122 @@ function Reply({ message }: { message: Message }) {
   );
 }
 
+function AddCase({
+  runId,
+  onAdded,
+}: {
+  runId: string;
+  onAdded: (id: string) => void;
+}) {
+  const [title, setTitle] = useState("");
+  const [requirements, setRequirements] = useState("");
+  const [steps, setSteps] = useState("");
+  const [expected, setExpected] = useState("");
+  const [preconditions, setPreconditions] = useState("");
+  const [priority, setPriority] = useState("P2");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    const response = await fetch(`/api/runs/${runId}/cases`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title,
+        steps: steps.split("\n"),
+        expected,
+        preconditions,
+        priority,
+        requirementIds: requirements.split(/[\s,]+/).filter(Boolean),
+      }),
+    }).catch(() => null);
+    const data = await response?.json().catch(() => null);
+    setBusy(false);
+    if (!response?.ok || !data) {
+      setError(data?.error ?? "Could not add the case.");
+      return;
+    }
+    onAdded(data.case.id);
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-2 rounded-xl border border-line bg-canvas p-3">
+      <input
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+        placeholder="Title, e.g. Declined card keeps the cart intact"
+        maxLength={200}
+        className={FIELD}
+      />
+      <textarea
+        value={steps}
+        onChange={(e) => setSteps(e.target.value)}
+        placeholder={"Steps, one per line\nAdd an item to the cart\nPay with a card that will be declined"}
+        rows={3}
+        className={clsx(FIELD, "resize-none")}
+      />
+      <input
+        value={expected}
+        onChange={(e) => setExpected(e.target.value)}
+        placeholder="Expected result"
+        maxLength={1000}
+        className={FIELD}
+      />
+      <div className="flex flex-wrap gap-2">
+        <input
+          value={preconditions}
+          onChange={(e) => setPreconditions(e.target.value)}
+          placeholder="Preconditions (optional)"
+          maxLength={500}
+          className={clsx(FIELD, "min-w-40 flex-1")}
+        />
+        <input
+          value={requirements}
+          onChange={(e) => setRequirements(e.target.value)}
+          placeholder="Requirement ids, e.g. REQ-003, REQ-004"
+          className={clsx(FIELD, "min-w-40 flex-1")}
+        />
+        <select
+          value={priority}
+          onChange={(e) => setPriority(e.target.value)}
+          aria-label="Priority"
+          className={clsx(FIELD, "w-auto")}
+        >
+          {["P0", "P1", "P2", "P3"].map((p) => (
+            <option key={p}>{p}</option>
+          ))}
+        </select>
+      </div>
+      {error ? <p className="text-xs text-red-700 dark:text-red-400">{error}</p> : null}
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[11px] text-ink-faint">Added as approved, and searchable straight away.</p>
+        <Button
+          variant="primary"
+          size="sm"
+          type="submit"
+          disabled={busy || !title.trim() || !steps.trim() || !expected.trim()}
+        >
+          {busy ? "Adding…" : "Add case"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 export function Ask({
   projectId,
   docCount,
   canAsk,
+  onSuiteChange,
 }: {
   projectId: string;
   docCount: number;
   canAsk: boolean;
+  /** Called after a case is added or removed, so the rest of the page can refresh. */
+  onSuiteChange: () => void;
 }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -133,6 +309,9 @@ export function Ask({
   const [error, setError] = useState<string | null>(null);
   const [building, setBuilding] = useState(false);
   const [indexError, setIndexError] = useState<string | null>(null);
+  const [removed, setRemoved] = useState<Record<string, boolean>>({});
+  const [adding, setAdding] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const buildingRef = useRef(false);
   const autoStarted = useRef(false);
   const endRef = useRef<HTMLDivElement>(null);
@@ -190,6 +369,27 @@ export function Ask({
     endRef.current?.scrollIntoView({ block: "nearest" });
   }, [messages, busy]);
 
+  async function toggleCase(testCase: CaseRef, remove: boolean) {
+    if (!status?.suite) return;
+    setRemoved((r) => ({ ...r, [testCase.id]: remove }));
+    setError(null);
+    // Removing is a rejection, so it is reversible; undoing puts back what it was.
+    const verdict = remove ? "rejected" : testCase.status === "approved" ? "approved" : null;
+    const response = await fetch(`/api/runs/${status.suite.runId}/verdict`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ caseId: testCase.id, verdict }),
+    }).catch(() => null);
+    if (!response?.ok) {
+      setRemoved((r) => ({ ...r, [testCase.id]: !remove }));
+      setError("Could not change that case.");
+      return;
+    }
+    onSuiteChange();
+    autoStarted.current = false;
+    void load();
+  }
+
   async function send(text: string) {
     const question = text.trim();
     if (!question || busy || !canAsk) return;
@@ -216,6 +416,9 @@ export function Ask({
   const embedded = status?.stats.embedded ?? 0;
   const semanticReady = Boolean(status?.semantic.available && passages > 0 && embedded >= passages);
   const noDocs = docCount === 0 || (status !== null && passages === 0);
+  const suite = status?.suite ?? null;
+  const examples = suite && suite.total > 0 ? SUITE_EXAMPLES : EXAMPLES;
+  const sources = status?.stats.indexedDocuments ?? 0;
 
   return (
     <Card>
@@ -223,7 +426,7 @@ export function Ask({
         title="Ask your documents"
         hint={
           status && passages > 0
-            ? `${passages.toLocaleString()} sections across ${status.stats.indexedDocuments} document${status.stats.indexedDocuments === 1 ? "" : "s"}`
+            ? `${passages.toLocaleString()} sections from ${sources} source${sources === 1 ? "" : "s"}`
             : "Answers come only from what you uploaded, with the sections they rely on."
         }
         action={
@@ -244,7 +447,40 @@ export function Ask({
         }
       />
 
+      {suite ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2 text-xs text-ink-faint">
+          <span>
+            Test suite: {suite.total} case{suite.total === 1 ? "" : "s"} ({suite.approved} approved)
+            {suite.total === 0 ? " — generate cases to ask about them" : ""}
+          </span>
+          {suite.editable ? (
+            <Button size="sm" onClick={() => setAdding((open) => !open)}>
+              {adding ? "Close" : "Add a case"}
+            </Button>
+          ) : (
+            <span>A run is in progress</span>
+          )}
+        </div>
+      ) : null}
+
       <div className="space-y-3 px-4 py-3">
+        {adding && suite ? (
+          <AddCase
+            runId={suite.runId}
+            onAdded={(id) => {
+              setAdding(false);
+              setNotice(`Added ${id}. It is in the suite and searchable now.`);
+              onSuiteChange();
+              autoStarted.current = false;
+              void load();
+            }}
+          />
+        ) : null}
+        {notice ? (
+          <p className="rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-400">
+            {notice}
+          </p>
+        ) : null}
         {indexError ? (
           <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
             Semantic indexing stopped: {indexError} Keyword search still works.
@@ -272,7 +508,7 @@ export function Ask({
                 <div className="space-y-2 py-2">
                   <p className="text-xs text-ink-faint">Try one of these, or ask your own:</p>
                   <div className="flex flex-wrap gap-2">
-                    {EXAMPLES.map((example) => (
+                    {examples.map((example) => (
                       <button
                         key={example}
                         disabled={!canAsk}
@@ -293,7 +529,13 @@ export function Ask({
                     </p>
                   </div>
                 ) : (
-                  <Reply key={i} message={message} />
+                  <Reply
+                    key={i}
+                    message={message}
+                    editable={Boolean(suite?.editable)}
+                    removed={removed}
+                    onToggle={(c, remove) => void toggleCase(c, remove)}
+                  />
                 ),
               )}
               {busy ? (

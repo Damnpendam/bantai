@@ -163,7 +163,18 @@ function childTexts(parent: string): string[] {
   return out;
 }
 
-export function chunkDocument(documentId: string, rawText: string): Chunked {
+export interface ChunkOptions {
+  /** Each paragraph is its own child, for text whose paragraphs are whole records (test cases). */
+  childPerParagraph?: boolean;
+}
+
+const MAX_RECORD = 2000;
+
+export function chunkDocument(
+  documentId: string,
+  rawText: string,
+  options: ChunkOptions = {},
+): Chunked {
   const text = rawText
     .replace(/\r\n?/g, "\n")
     // eslint-disable-next-line no-control-regex
@@ -173,7 +184,14 @@ export function chunkDocument(documentId: string, rawText: string): Chunked {
   const parents = buildParents(documentId, sections(text));
   const children: ChildChunk[] = [];
   for (const parent of parents) {
-    childTexts(parent.text).forEach((piece, ord) => {
+    const pieces = options.childPerParagraph
+      ? parent.text
+          .split(/\n\s*\n/)
+          .map((p) => p.trim())
+          .filter(Boolean)
+          .flatMap((p) => (p.length > MAX_RECORD ? splitLong(p, MAX_RECORD) : [p]))
+      : childTexts(parent.text);
+    pieces.forEach((piece, ord) => {
       children.push({ id: `${parent.id}:${ord}`, parentId: parent.id, ord, text: piece });
     });
   }
