@@ -638,6 +638,26 @@ export function replaceDocumentChunks(
   children: { id: string; parentId: string; ord: number; text: string }[],
 ): void {
   const db = getDb();
+  // A chunk whose heading and text are unchanged keeps its vector, so editing one
+  // case in a suite costs one embedding rather than the whole suite's.
+  const kept = new Map<string, { embedding: Uint8Array; model: string }>();
+  const key = (heading: string, text: string) => `${heading}\u0000${text}`;
+  for (const row of db
+    .prepare(
+      `SELECT p.heading, c.text, c.embedding, c.embed_model
+       FROM rag_children c JOIN rag_parents p ON p.id = c.parent_id
+       WHERE c.document_id = ? AND c.embedding IS NOT NULL`,
+    )
+    .all(documentId) as {
+    heading: string;
+    text: string;
+    embedding: Uint8Array;
+    embed_model: string;
+  }[]) {
+    kept.set(key(row.heading, row.text), { embedding: row.embedding, model: row.embed_model });
+  }
+  const headings = new Map(parents.map((p) => [p.id, p.heading]));
+
   inTransaction(() => {
     db.prepare("DELETE FROM rag_children WHERE document_id = ?").run(documentId);
     db.prepare("DELETE FROM rag_parents WHERE document_id = ?").run(documentId);
@@ -647,9 +667,21 @@ export function replaceDocumentChunks(
     );
     for (const p of parents) addParent.run(p.id, projectId, documentId, p.ord, p.heading, p.text);
     const addChild = db.prepare(
-      "INSERT INTO rag_children (id, project_id, document_id, parent_id, ord, text) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO rag_children (id, project_id, document_id, parent_id, ord, text, embedding, embed_model) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     );
-    for (const c of children) addChild.run(c.id, projectId, documentId, c.parentId, c.ord, c.text);
+    for (const c of children) {
+      const reuse = kept.get(key(headings.get(c.parentId) ?? "", c.text));
+      addChild.run(
+        c.id,
+        projectId,
+        documentId,
+        c.parentId,
+        c.ord,
+        c.text,
+        reuse?.embedding ?? null,
+        reuse?.model ?? null,
+      );
+    }
     db.prepare(
       "INSERT INTO rag_documents (document_id, project_id, text_hash, parent_count, child_count, indexed_at) VALUES (?, ?, ?, ?, ?, ?)",
     ).run(documentId, projectId, hash, parents.length, children.length, Date.now());
@@ -666,16 +698,19 @@ export function deleteDocumentChunks(documentId: string): void {
   });
 }
 
-/** Index rows whose document no longer exists, e.g. deleted by an older build. */
-export function deleteOrphanChunks(projectId: string): void {
-  const orphans = getDb()
-    .prepare(
-      `SELECT document_id FROM rag_documents
-       WHERE project_id = ? AND document_id NOT IN (SELECT id FROM documents WHERE project_id = ?)`,
-    )
-    .all(projectId, projectId) as { document_id: string }[];
-  for (const { document_id } of orphans) deleteDocumentChunks(document_id);
-  if (orphans.length > 0) bumpRagVersion(projectId);
+/** Index rows for sources that are no longer there: a deleted document, a suite with no cases left. */
+export function deleteOrphanChunks(projectId: string, keep: string[]): void {
+  const keepSet = new Set(keep);
+  const indexed = getDb()
+    .prepare("SELECT document_id FROM rag_documents WHERE project_id = ?")
+    .all(projectId) as { document_id: string }[];
+  let removed = false;
+  for (const { document_id } of indexed) {
+    if (keepSet.has(document_id)) continue;
+    deleteDocumentChunks(document_id);
+    removed = true;
+  }
+  if (removed) bumpRagVersion(projectId);
 }
 
 export interface RagChildRow {

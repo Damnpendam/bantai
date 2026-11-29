@@ -70,12 +70,36 @@ index lives in the same SQLite database, and it uses the workspace's existing mo
   a passage that shares none of its words.
 - **An agentic loop** ([`src/lib/rag/agent.ts`](src/lib/rag/agent.ts)). Each question is
   planned into one to three standalone queries (or answered with a clarifying question when
-  it can't be searched at all), retrieved, graded for sufficiency, searched again in
-  different words if the first pass fell short, and only then answered — from the passages
-  alone, with `[n]` citations. If nothing relevant is found it says so rather than guessing.
-  The "How this was found" disclosure shows every step.
+  it can't be searched at all), retrieved, graded for sufficiency, and searched again in
+  different words if the first pass fell short. If nothing relevant is found it says so
+  rather than guessing. The "How this was found" disclosure shows every step.
+- **Extract, then say it.** Answering is two model calls. An *extractor* pulls the facts out
+  as JSON, each tied to the passages that state it, and any fact that points at no real
+  passage is dropped. A *formatter* then turns those facts into prose a person would say out
+  loud, in a shape chosen by the question: a direct answer first, a numbered list for test
+  cases or steps, short paragraphs for a summary, a small table for a comparison. The
+  formatter is never shown the sources or the passage text, so it can't scatter citations
+  through the answer; code adds a single `Sources: …` line afterwards. If the formatter
+  fails, the facts are laid out plainly instead of the answer being lost.
 - **Conversation memory.** The last few turns are sent along, so a follow-up like "and when
   does it expire?" resolves against what was just discussed.
+
+### Asking about the test cases
+
+The project's test suite is searchable too, so you can ask "what is covered for the promo
+code workflow?" or "which requirements have no test cases yet?". The suite is the latest
+run's cases that are not rejected — the same set the exports use — each labelled approved or
+pending review. It is written out one section per feature area, with every requirement
+listed beside the cases that cover it (or marked "no test cases"), so gaps are answerable
+as well as coverage. Nothing needs to be ingested by hand: the index follows the suite, and
+an approval, a removal or a new case shows up on the next question. Only the changed case
+is re-embedded.
+
+From an answer you can act on what it names. **Cases mentioned** lists each case the answer
+refers to, with **Remove** (a rejection, so **Undo** puts back whatever it was and the Cases
+tab shows it struck through), and **Add a case** writes a new one into the suite (id
+`TC-MAN-0001` and up, approved, searchable straight away). Neither is available while a run
+is executing a stage.
 
 Embeddings come from OpenRouter (`openai/text-embedding-3-small`) or Gemini
 (`gemini-embedding-001`). Anthropic has no embeddings API, so a workspace on Anthropic gets
@@ -205,10 +229,12 @@ src/lib/providers/           one file per provider, behind a single interface
 src/lib/settings.ts          per-provider keys and models, with legacy migration
 src/lib/json-salvage.ts      recovery of truncated or wrapped model output
 src/lib/rag/chunker.ts       parent/child chunking along document headings
+src/lib/rag/cases.ts         the test suite as a searchable source, with requirement coverage
 src/lib/rag/bm25.ts          keyword search and rank fusion
 src/lib/rag/indexer.ts       chunk sync (free) and resumable embedding
 src/lib/rag/retrieve.ts      hybrid search over a project's passages
-src/lib/rag/agent.ts         plan, retrieve, grade, re-query, answer
+src/lib/rag/agent.ts         plan, retrieve, grade, re-query, extract, format
+src/lib/rag/markdown.ts      the small Markdown subset answers are written in
 src/lib/export.ts            the five export formats
 src/lib/store.ts             node:sqlite persistence — no native build step
 ```
