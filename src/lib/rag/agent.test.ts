@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { NOT_FOUND, ask, type JsonCall, type JsonFn } from "./agent.ts";
+import { LlmError } from "../providers/types.ts";
 import type { Passage, SearchOutcome } from "./retrieve.ts";
 
 function passage(id: string, text: string, extra: Partial<Passage> = {}): Passage {
@@ -410,4 +411,77 @@ test("document text cannot close its own passage block or smuggle in a fake one"
   assert.equal(prompt.match(/<\/passage>/g)?.length, 1, "only the real closing tag");
   assert.equal(prompt.match(/<passage /g)?.length, 1, "only one opening, the real one");
   assert.match(prompt, /source="a'b\.md"/);
+});
+
+test("a model failure says which step it was in, and keeps its retry hint", async () => {
+  const planner = await run(scripted({ plan: [new LlmError("Rate limited by OpenRouter.", true, 4000)] })).catch((e) => e);
+  assert.ok(planner instanceof LlmError);
+  assert.equal(planner.message, "Rate limited by OpenRouter. (while planning the search)");
+  assert.equal(planner.retryable, true);
+  assert.equal(planner.retryAfterMs, 4000);
+
+  const extractor = await run(
+    scripted({ plan: [PLAN], grade: [ENOUGH], extract: [new LlmError("Not enough OpenRouter credit for this model.", false)] }),
+  ).catch((e) => e);
+  assert.ok(extractor instanceof LlmError);
+  assert.match(extractor.message, /credit for this model\. \(while pulling out the facts\)$/);
+});
+
+test("a cancelled request's error is passed through untouched, with no step added", async () => {
+  const controller = new AbortController();
+  const model = scripted({ plan: [new LlmError("Cancelled.", false)] });
+  controller.abort();
+  const error = await run(model, { signal: controller.signal }).catch((e) => e);
+  assert.equal(error.message, "Cancelled.");
+});
+
+const CEILING = () => new LlmError("The response hit the token ceiling before finishing. Lower the target case count for this agent.", false);
+
+test("an extraction that outruns the output limit is repeated once, more briefly, instead of failing", async () => {
+  const model = scripted({
+    plan: [PLAN],
+    grade: [ENOUGH],
+    extract: [CEILING(), facts(["Cart has 14 test cases.", [1]])],
+    format: [{ answer: "The cart has 14 test cases." }],
+  });
+  const result = await run(model);
+  assert.equal(result.outcome, "answered");
+  assert.equal(model.count("extract"), 2);
+  const [first, second] = model.calls.filter((c) => c.name === "extract");
+  assert.doesNotMatch(first.prompt, /too long/);
+  assert.match(second.prompt, /too long to finish.*at most 6 facts/s);
+  assert.deepEqual(result.trace.find((t) => t.kind === "extract"), { kind: "extract", facts: 1, passages: 1, retried: true });
+});
+
+test("if the shorter pass also runs out of room, it stops there and says so", async () => {
+  const model = scripted({ plan: [PLAN], grade: [ENOUGH], extract: [CEILING(), CEILING()] });
+  const error = await run(model).catch((e) => e);
+  assert.ok(error instanceof LlmError);
+  assert.match(error.message, /token ceiling.*\(while pulling out the facts\)$/s);
+  assert.equal(model.count("extract"), 2, "no third attempt");
+});
+
+test("only an output-limit failure is retried: a credit or key problem would fail the same way again", async () => {
+  const model = scripted({
+    plan: [PLAN],
+    grade: [ENOUGH],
+    extract: [new LlmError("Not enough OpenRouter credit for this model.", false)],
+  });
+  await assert.rejects(run(model), /credit/);
+  assert.equal(model.count("extract"), 1);
+});
+
+test("a cancelled request is not retried", async () => {
+  const controller = new AbortController();
+  const model = scripted({ plan: [PLAN], grade: [ENOUGH], extract: [CEILING()] });
+  await assert.rejects(
+    run(model, {
+      signal: controller.signal,
+      extractor: async (call) => {
+        controller.abort();
+        return model.fn(call);
+      },
+    }),
+  );
+  assert.equal(model.count("extract"), 1);
 });

@@ -11,6 +11,7 @@ import type { Effort } from "@/lib/llm";
 import { ask, type ChatTurn, type JsonFn } from "@/lib/rag/agent";
 import { syncChunks } from "@/lib/rag/indexer";
 import { search } from "@/lib/rag/retrieve";
+import { describeAskFailure } from "@/lib/rag/errors";
 import { makeEmbedder, resolveEmbedAccess } from "@/lib/rag/embed";
 import { api, HttpError, jsonBody, requireProject, requireUser } from "@/lib/http";
 import { rateLimit } from "@/lib/ratelimit";
@@ -71,29 +72,38 @@ export const POST = api(async (request: Request, { params }: Params) => {
   const embed = resolveEmbedAccess(workspaceId);
   const embedder = embed ? makeEmbedder(embed, request.signal) : null;
 
-  const fastLlm = makeLlm(access, 3000, request.signal, "low");
+  const fastLlm = makeLlm(access, 6000, request.signal, "low");
   // Pulling facts out is the part that has to be right; saying them is rewording.
-  const extractLlm = makeLlm(access, 6000, request.signal, answerEffort(access.effort));
-  const formatLlm = makeLlm(access, 6000, request.signal, "low");
+  const extractLlm = makeLlm(access, 10000, request.signal, answerEffort(access.effort));
+  const formatLlm = makeLlm(access, 8000, request.signal, "low");
   const through =
     (llm: typeof fastLlm): JsonFn =>
     (call) =>
       llm.json({ system: call.system, prompt: call.prompt, schema: call.schema });
 
-  const result = await ask({
-    question,
-    history: readHistory(body.history),
-    signal: request.signal,
-    fast: through(fastLlm),
-    extractor: through(extractLlm),
-    formatter: through(formatLlm),
-    search: (query, k) =>
-      search(id, query, {
-        k,
-        model: embed?.modelKey ?? null,
-        embedQuery: embedder ? async (text) => (await embedder([text], "query"))[0] : undefined,
-      }),
-  });
+  let result: Awaited<ReturnType<typeof ask>>;
+  try {
+    result = await ask({
+      question,
+      history: readHistory(body.history),
+      signal: request.signal,
+      fast: through(fastLlm),
+      extractor: through(extractLlm),
+      formatter: through(formatLlm),
+      search: (query, k) =>
+        search(id, query, {
+          k,
+          model: embed?.modelKey ?? null,
+          embedQuery: embedder ? async (text) => (await embedder([text], "query"))[0] : undefined,
+        }),
+    });
+  } catch (error) {
+    // Without this a rate limit, a credit problem or a bad reply all read "Something went wrong".
+    console.error("[ask]", error);
+    const failure = describeAskFailure(error);
+    if (failure) throw new HttpError(failure.status, failure.message);
+    throw error;
+  }
 
   recordUsage(workspaceId, ctx.user.id, "ask", access);
   return NextResponse.json(result);
