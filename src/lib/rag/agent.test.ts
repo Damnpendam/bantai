@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { NOT_FOUND, ask, type JsonCall, type JsonFn } from "./agent.ts";
+import { LlmError } from "../providers/types.ts";
 import type { Passage, SearchOutcome } from "./retrieve.ts";
 
 function passage(id: string, text: string, extra: Partial<Passage> = {}): Passage {
@@ -410,4 +411,26 @@ test("document text cannot close its own passage block or smuggle in a fake one"
   assert.equal(prompt.match(/<\/passage>/g)?.length, 1, "only the real closing tag");
   assert.equal(prompt.match(/<passage /g)?.length, 1, "only one opening, the real one");
   assert.match(prompt, /source="a'b\.md"/);
+});
+
+test("a model failure says which step it was in, and keeps its retry hint", async () => {
+  const planner = await run(scripted({ plan: [new LlmError("Rate limited by OpenRouter.", true, 4000)] })).catch((e) => e);
+  assert.ok(planner instanceof LlmError);
+  assert.equal(planner.message, "Rate limited by OpenRouter. (while planning the search)");
+  assert.equal(planner.retryable, true);
+  assert.equal(planner.retryAfterMs, 4000);
+
+  const extractor = await run(
+    scripted({ plan: [PLAN], grade: [ENOUGH], extract: [new LlmError("The response hit the token ceiling before finishing.", false)] }),
+  ).catch((e) => e);
+  assert.ok(extractor instanceof LlmError);
+  assert.match(extractor.message, /token ceiling before finishing\. \(while pulling out the facts\)$/);
+});
+
+test("a cancelled request's error is passed through untouched, with no step added", async () => {
+  const controller = new AbortController();
+  const model = scripted({ plan: [new LlmError("Cancelled.", false)] });
+  controller.abort();
+  const error = await run(model, { signal: controller.signal }).catch((e) => e);
+  assert.equal(error.message, "Cancelled.");
 });

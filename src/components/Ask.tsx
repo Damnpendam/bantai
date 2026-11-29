@@ -372,6 +372,7 @@ export function Ask({
     const question = text.trim();
     if (!question || busy || !canAsk) return;
     const history = messages.map((m) => ({ role: m.role, content: m.content }));
+    const at = messages.length;
     setMessages((m) => [...m, { role: "user", content: question }]);
     setInput("");
     setError(null);
@@ -385,6 +386,10 @@ export function Ask({
     setBusy(false);
     if (!response?.ok || !data) {
       setError(data?.error ?? "Could not reach the server.");
+      // Take the unanswered question out of the conversation and back into the box:
+      // retrying is one tap, and a failed turn is never sent along as history.
+      setMessages((m) => m.filter((_, i) => i !== at));
+      setInput((current) => current || question);
       return;
     }
     setMessages((m) => [...m, { role: "assistant", content: (data as AskResult).answer, result: data }]);

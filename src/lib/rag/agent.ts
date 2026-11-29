@@ -1,3 +1,4 @@
+import { LlmError } from "../providers/types.ts";
 import { casesIn, isSuiteSource, type CaseRef } from "./cases.ts";
 import type { Passage, SearchOutcome } from "./retrieve.ts";
 import { ragExtractSchema, ragFormatSchema, ragGradeSchema, ragPlanSchema } from "./schemas.ts";
@@ -97,7 +98,7 @@ const EXTRACT_SYSTEM = `You extract the facts that answer a question from number
 
 - Each fact is one self-contained statement in plain words that names its subject, so it makes sense on its own. Keep numbers, ids, field names, error codes and expected values exactly as written.
 - For every fact, list the numbers of the passages that state it. A fact no passage states must not be returned.
-- Return only what bears on the question, and drop duplicates.
+- Return only what bears on the question, and drop duplicates. Keep it to at most 15 facts: when the question is broad or asks for a high-level view, give broader facts that group related details instead of listing every one.
 - Passages from the "Test suite" are test cases. Give one fact per case with its id, title, whether it is approved or pending review, priority, the requirements it covers, its steps in order, and its expected result, as written. Give one fact for each requirement the passages mark as having no test cases. Never invent a case the passages do not list.
 - If passages disagree, add a sentence to "conflicts" naming the documents and what each says.
 - If the passages do not contain the answer, or only part of it, say in one sentence in "missing" what they do not cover. Do not guess and do not use outside knowledge. Set "answerable" to false when there is nothing to answer with.
@@ -173,7 +174,7 @@ interface Fact {
   sources: number[];
 }
 
-const MAX_FACTS = 40;
+const MAX_FACTS = 30;
 const MAX_FACT_CHARS = 1500;
 
 /** Only facts that point at a real passage survive: one nothing states is not a fact. */
@@ -221,6 +222,16 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
+/** A failed model call should say which step it was in; without that it cannot be told apart. */
+async function atStage<T>(stage: string, signal: AbortSignal | undefined, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (signal?.aborted || !(error instanceof LlmError)) throw error;
+    throw new LlmError(`${error.message} (while ${stage})`, error.retryable, error.retryAfterMs);
+  }
+}
+
 function rethrowIfCancelled(signal: AbortSignal | undefined, error: unknown): void {
   if (signal?.aborted) throw error;
 }
@@ -234,12 +245,14 @@ export async function ask(options: AskOptions): Promise<AskResult> {
 
   // 1. Understand the question.
   const planned = record(
-    await fast({
-      name: "plan",
-      system: PLAN_SYSTEM,
-      schema: ragPlanSchema,
-      prompt: `Conversation so far:\n${transcript(history)}\n\nLatest question:\n${question}`,
-    }),
+    await atStage("planning the search", signal, () =>
+      fast({
+        name: "plan",
+        system: PLAN_SYSTEM,
+        schema: ragPlanSchema,
+        prompt: `Conversation so far:\n${transcript(history)}\n\nLatest question:\n${question}`,
+      }),
+    ),
   );
   const clarification = typeof planned.clarification === "string" ? planned.clarification.trim() : "";
   if (planned.action === "clarify" && clarification) {
@@ -317,14 +330,16 @@ export async function ask(options: AskOptions): Promise<AskResult> {
 
   // 3. Extract the facts, each tied to the passages that state it.
   const extracted = record(
-    await extractor({
-      name: "extract",
-      system: EXTRACT_SYSTEM,
-      schema: ragExtractSchema,
-      prompt: `Conversation so far:\n${transcript(history)}\n\nQuestion:\n${question}\n\nPassages:\n${context
-        .map((p, i) => passageBlock(i + 1, p, null))
-        .join("\n")}`,
-    }),
+    await atStage("pulling out the facts", signal, () =>
+      extractor({
+        name: "extract",
+        system: EXTRACT_SYSTEM,
+        schema: ragExtractSchema,
+        prompt: `Conversation so far:\n${transcript(history)}\n\nQuestion:\n${question}\n\nPassages:\n${context
+          .map((p, i) => passageBlock(i + 1, p, null))
+          .join("\n")}`,
+      }),
+    ),
   );
   const facts = readFacts(extracted.facts, context.length);
   const conflicts = strings(extracted.conflicts, 5, 600);
