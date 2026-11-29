@@ -247,14 +247,21 @@ test("the agent hands back the cases inside a suite passage, and none for docume
   const reply = {
     plan: { action: "search", queries: ["promo code coverage"], clarification: "" },
     grade: { sufficient: true, missing: "", followupQueries: [] },
-    answer: { answerable: true, answer: "FUN-001 covers expiry [1].", citations: [1, 2] },
+    extract: {
+      answerable: true,
+      facts: [{ text: "FUN-001 covers expiry.", sources: [1, 2] }],
+      conflicts: [],
+      missing: "",
+    },
+    format: { answer: "FUN-001 covers expiry." },
   };
   const result = await ask({
     question: "what is covered for promo codes?",
     history: [],
     search: (q, k) => search(p, q, { k }),
-    fast: async (call) => reply[call.name as "plan" | "grade"],
-    writer: async () => reply.answer,
+    fast: async (call) => reply[call.name],
+    extractor: async () => reply.extract,
+    formatter: async () => reply.format,
   });
   const suite = result.sources.find((s) => s.documentName === SUITE_SOURCE_NAME);
   const doc = result.sources.find((s) => s.documentName === "prd.md");

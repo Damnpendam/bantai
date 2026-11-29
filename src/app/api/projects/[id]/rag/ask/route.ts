@@ -37,7 +37,7 @@ function readHistory(value: unknown): ChatTurn[] {
   return turns.slice(-MAX_HISTORY);
 }
 
-/** Planning and grading are mechanical; the answer gets the workspace's effort, up to medium. */
+/** Planning and grading are mechanical; extraction gets the workspace's effort, up to medium. */
 function answerEffort(effort: Effort): Effort {
   return effort === "high" || effort === "xhigh" || effort === "max" ? "medium" : effort;
 }
@@ -72,7 +72,9 @@ export const POST = api(async (request: Request, { params }: Params) => {
   const embedder = embed ? makeEmbedder(embed, request.signal) : null;
 
   const fastLlm = makeLlm(access, 3000, request.signal, "low");
-  const writerLlm = makeLlm(access, 6000, request.signal, answerEffort(access.effort));
+  // Pulling facts out is the part that has to be right; saying them is rewording.
+  const extractLlm = makeLlm(access, 6000, request.signal, answerEffort(access.effort));
+  const formatLlm = makeLlm(access, 6000, request.signal, "low");
   const through =
     (llm: typeof fastLlm): JsonFn =>
     (call) =>
@@ -83,7 +85,8 @@ export const POST = api(async (request: Request, { params }: Params) => {
     history: readHistory(body.history),
     signal: request.signal,
     fast: through(fastLlm),
-    writer: through(writerLlm),
+    extractor: through(extractLlm),
+    formatter: through(formatLlm),
     search: (query, k) =>
       search(id, query, {
         k,

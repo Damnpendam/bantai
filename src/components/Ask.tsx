@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge, Button, Card, CardHead, Spinner } from "@/components/ui";
+import { Prose } from "@/components/Prose";
 import { clsx } from "@/lib/clsx";
 import type { AskResult, Source, TraceStep } from "@/lib/rag/agent";
 import type { CaseRef } from "@/lib/rag/cases";
@@ -48,26 +49,11 @@ function describe(step: TraceStep): string {
       return step.sufficient
         ? "Checked the results: enough to answer"
         : `Checked the results: ${step.missing || "something was missing"} — searched again`;
-    case "answer":
-      return `Wrote the answer from ${step.passages} section${step.passages === 1 ? "" : "s"}`;
+    case "extract":
+      return `Pulled ${step.facts} fact${step.facts === 1 ? "" : "s"} from ${step.passages} section${step.passages === 1 ? "" : "s"}`;
+    case "format":
+      return step.ok ? "Put it into words" : "Could not reword it, so the facts are listed as found";
   }
-}
-
-/** Turns [1] markers into small superscripts, leaving everything else as text. */
-function WithCitations({ text }: { text: string }) {
-  return (
-    <>
-      {text.split(/(\[\d{1,2}\])/g).map((part, i) =>
-        /^\[\d{1,2}\]$/.test(part) ? (
-          <sup key={i} className="mx-0.5 text-[11px] font-medium text-accent">
-            {part.slice(1, -1)}
-          </sup>
-        ) : (
-          <span key={i}>{part}</span>
-        ),
-      )}
-    </>
-  );
 }
 
 function SourceChip({ source }: { source: Source }) {
@@ -105,8 +91,8 @@ function Reply({
   onToggle: (testCase: CaseRef, remove: boolean) => void;
 }) {
   const result = message.result;
-  const cited = result?.sources.filter((s) => s.cited) ?? [];
-  const other = result?.sources.filter((s) => !s.cited) ?? [];
+  // Cited sources first; the rest are what was read but not relied on.
+  const shown = [...(result?.sources ?? [])].sort((a, b) => Number(b.cited) - Number(a.cited) || a.n - b.n);
   // Cases the answer actually names, out of everything it was shown.
   const known = new Map<string, CaseRef>();
   for (const source of result?.sources ?? []) {
@@ -120,16 +106,8 @@ function Reply({
       {result?.outcome === "clarify" ? (
         <p className="text-[11px] font-medium text-ink-faint">Needs a bit more detail</p>
       ) : null}
-      <p className="whitespace-pre-wrap leading-relaxed">
-        <WithCitations text={message.content} />
-      </p>
-      {cited.length > 0 ? (
-        <div className="flex flex-wrap gap-1.5">
-          {cited.map((s) => (
-            <SourceChip key={s.n} source={s} />
-          ))}
-        </div>
-      ) : null}
+      <Prose text={message.content} />
+      {result?.sourcesLine ? <p className="text-[11px] text-ink-faint">{result.sourcesLine}</p> : null}
       {mentioned.length > 0 ? (
         <div className="space-y-1">
           <p className="text-[11px] font-medium text-ink-faint">Cases mentioned</p>
@@ -172,9 +150,9 @@ function Reply({
               <li key={i}>{describe(step)}</li>
             ))}
           </ul>
-          {other.length > 0 ? (
+          {shown.length > 0 ? (
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {other.map((s) => (
+              {shown.map((s) => (
                 <SourceChip key={s.n} source={s} />
               ))}
             </div>

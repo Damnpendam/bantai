@@ -70,10 +70,17 @@ index lives in the same SQLite database, and it uses the workspace's existing mo
   a passage that shares none of its words.
 - **An agentic loop** ([`src/lib/rag/agent.ts`](src/lib/rag/agent.ts)). Each question is
   planned into one to three standalone queries (or answered with a clarifying question when
-  it can't be searched at all), retrieved, graded for sufficiency, searched again in
-  different words if the first pass fell short, and only then answered — from the passages
-  alone, with `[n]` citations. If nothing relevant is found it says so rather than guessing.
-  The "How this was found" disclosure shows every step.
+  it can't be searched at all), retrieved, graded for sufficiency, and searched again in
+  different words if the first pass fell short. If nothing relevant is found it says so
+  rather than guessing. The "How this was found" disclosure shows every step.
+- **Extract, then say it.** Answering is two model calls. An *extractor* pulls the facts out
+  as JSON, each tied to the passages that state it, and any fact that points at no real
+  passage is dropped. A *formatter* then turns those facts into prose a person would say out
+  loud, in a shape chosen by the question: a direct answer first, a numbered list for test
+  cases or steps, short paragraphs for a summary, a small table for a comparison. The
+  formatter is never shown the sources or the passage text, so it can't scatter citations
+  through the answer; code adds a single `Sources: …` line afterwards. If the formatter
+  fails, the facts are laid out plainly instead of the answer being lost.
 - **Conversation memory.** The last few turns are sent along, so a follow-up like "and when
   does it expire?" resolves against what was just discussed.
 
@@ -226,7 +233,8 @@ src/lib/rag/cases.ts         the test suite as a searchable source, with require
 src/lib/rag/bm25.ts          keyword search and rank fusion
 src/lib/rag/indexer.ts       chunk sync (free) and resumable embedding
 src/lib/rag/retrieve.ts      hybrid search over a project's passages
-src/lib/rag/agent.ts         plan, retrieve, grade, re-query, answer
+src/lib/rag/agent.ts         plan, retrieve, grade, re-query, extract, format
+src/lib/rag/markdown.ts      the small Markdown subset answers are written in
 src/lib/export.ts            the five export formats
 src/lib/store.ts             node:sqlite persistence — no native build step
 ```
